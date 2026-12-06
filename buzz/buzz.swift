@@ -4,7 +4,7 @@
 //   buzz long         one long buzz: a task ran a long time, look back
 //   buzz busy         a soft tick: still working
 //   buzz pass         three rising taps: a test or build passed
-//   buzz approval     three insistent buzzes: opencode needs you
+//   buzz approval     three insistent buzzes: the agent needs you
 //   buzz error        one long low rumble: something failed
 //   buzz morse 127    the digits in Morse: short for dots, long for dashes
 //   buzz tap          a single tap

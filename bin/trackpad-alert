@@ -6,7 +6,8 @@
 //   trackpad-alert codex-notify    Codex notify: JSON as the last argument
 //   trackpad-alert setup <name>    wire the adapter into that harness's config
 //
-// The opencode plugin does not need this file; it talks to build/buzz directly.
+// The opencode adapter does not need this file; its plugin talks to build/buzz
+// directly.
 
 import { spawn, spawnSync } from "node:child_process"
 import {
@@ -294,7 +295,10 @@ function setupCodex() {
 }
 
 function setupOpencode() {
-  const plugin = join(ROOT, "opencode-plugin", "trackpad-alerts")
+  const plugin = [join(ROOT, "plugins", "trackpad-alerts"), join(ROOT, "opencode-plugin", "trackpad-alerts")].find(
+    existsSync,
+  )
+  if (!plugin) throw new Error(`plugin folder not found under ${ROOT}`)
   const config = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "opencode")
   const link = join(config, "plugins", "trackpad-alerts")
   ensureDir(dirname(link))

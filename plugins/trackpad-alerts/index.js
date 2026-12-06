@@ -1,4 +1,4 @@
-// Trackpad Alerts: feels opencode's activity through the trackpad's haptic motor.
+// Trackpad Alerts: feels the agent's activity through the trackpad's haptic motor.
 //   task finished             -> "done", or "long" if it ran past LONG_TASK_MS
 //   still working             -> a soft "busy" tick every PULSE_MS
 //   approval needed           -> "approval"

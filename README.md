@@ -1,12 +1,12 @@
 # Trackpad Alerts
 
-Feels opencode's activity through a MacBook trackpad's haptic motor, so you can
-tell what it is doing without looking at the screen.
+Feels your AI coding agent's activity through a MacBook trackpad's haptic motor,
+so you can tell what it is doing without looking at the screen.
 
 - `buzz/buzz.swift`: a small command that plays one pattern on the trackpad, using
   the same private MultitouchSupport calls as [nospeaker](https://github.com/os6/nospeaker).
-- `opencode-plugin/trackpad-alerts/`: an opencode plugin that turns opencode's
-  events into patterns.
+- `plugins/trackpad-alerts/`: the opencode plugin; turns opencode's events into
+  patterns.
 - `bin/trackpad-alert`: adapters that do the same for Claude Code, Codex and
   Gemini CLI hooks.
 - `install.sh`: one-step installer; downloads a prebuilt binary and asks which
@@ -19,9 +19,9 @@ tell what it is doing without looking at the screen.
 | ---------------- | ------------------------------------------------- | --------------------------------------------- |
 | `done`           | two crisp taps, rising                            | a task finished                               |
 | `long`           | one long, low buzz                                | a task finished after running 3+ minutes      |
-| `busy`           | a soft tick                                       | every 20 s while opencode is still working    |
+| `busy`           | a soft tick                                       | every 20 s while the agent is still working   |
 | `pass`           | three rising taps                                 | a test or build command passed                |
-| `approval`       | three insistent buzzes                            | opencode asks for permission                  |
+| `approval`       | three insistent buzzes                            | the agent asks for permission                 |
 | `error`          | one long rumble                                   | a session errored, or a test or build failed  |
 | `morse <digits>` | short pulses for dots, long for dashes            | the exit code of a failed test or build       |
 
@@ -87,7 +87,7 @@ Re-run a single adapter any time, for example after moving the install:
 ~/.local/share/trackpad-alerts/bin/trackpad-alert setup claude
 ```
 
-The opencode plugin listens for `session.status`, `session.idle`,
+The opencode adapter listens for `session.status`, `session.idle`,
 `session.error`, `permission.asked` and `message.part.updated`. A bash command
 counts as a test or build when its text mentions test, build, lint, tsc,
 xcodebuild, pytest, jest or vitest. Its exit code comes from the tool's metadata
@@ -119,7 +119,7 @@ For opencode you can instead point `plugins` in
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["/path/to/trackpad-alerts/opencode-plugin/trackpad-alerts"]
+  "plugins": ["/path/to/trackpad-alerts/plugins/trackpad-alerts"]
 }
 ```
 

@@ -91,6 +91,8 @@ mkdir -p "$INSTALL_DIR"
 cp -R "$tmp"/. "$INSTALL_DIR"/
 chmod +x "$INSTALL_DIR/bin/trackpad-alert" "$INSTALL_DIR/build/buzz"
 CLI="$INSTALL_DIR/bin/trackpad-alert"
+PLUGIN_SRC="$INSTALL_DIR/plugins/trackpad-alerts"
+[ -d "$PLUGIN_SRC" ] || PLUGIN_SRC="$INSTALL_DIR/opencode-plugin/trackpad-alerts"
 
 # --- pick harnesses ---------------------------------------------------------
 
@@ -209,9 +211,9 @@ for h in $selected; do
       if [ -e "$PLUGIN_LINK" ] && [ ! -L "$PLUGIN_LINK" ]; then
         die "$PLUGIN_LINK exists and is not a symlink; remove it and run this again"
       fi
-      ln -sfn "$INSTALL_DIR/opencode-plugin/trackpad-alerts" "$PLUGIN_LINK"
+      ln -sfn "$PLUGIN_SRC" "$PLUGIN_LINK"
       say "opencode: plugin linked at $PLUGIN_LINK"
-      if grep -qs "opencode-plugin/trackpad-alerts" "$CONFIG_DIR/opencode.json" "$CONFIG_DIR/opencode.jsonc"; then
+      if grep -qsE "(plugins|opencode-plugin)/trackpad-alerts" "$CONFIG_DIR/opencode.json" "$CONFIG_DIR/opencode.jsonc"; then
         warn "opencode.json(c) already lists this plugin in \"plugins\"; remove that entry so it is not loaded twice"
       fi
       ;;
@@ -226,7 +228,7 @@ done
 say ""
 say "Installed $tag"
 say "  binary: $INSTALL_DIR/build/buzz"
-say "  plugin: $INSTALL_DIR/opencode-plugin/trackpad-alerts"
+say "  plugin: $PLUGIN_SRC"
 say ""
 say "Test it:  $INSTALL_DIR/build/buzz done"
 if [ -z "$selected" ]; then
