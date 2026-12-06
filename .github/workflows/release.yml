@@ -1,0 +1,27 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build universal buzz
+        run: |
+          mkdir -p build
+          swiftc -O -target arm64-apple-macos11.0 buzz/buzz.swift -o build/buzz-arm64
+          swiftc -O -target x86_64-apple-macos11.0 buzz/buzz.swift -o build/buzz-x86_64
+          lipo -create -output build/buzz build/buzz-arm64 build/buzz-x86_64
+          file build/buzz
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: build/buzz
+          generate_release_notes: true

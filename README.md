@@ -28,32 +28,18 @@ run of `.----`).
 
 ## Install
 
-Needs macOS with a Force Touch trackpad, the Xcode command line tools (for
-`swiftc`), and opencode.
-
-Clone the repo and build the buzz command:
-
-```sh
-git clone https://github.com/Atulbargotra/trackpad-alerts.git
-cd trackpad-alerts
-mkdir -p build
-swiftc -O buzz/buzz.swift -o build/buzz
-./build/buzz done   # optional: check that the trackpad buzzes
-```
-
-### Enable in opencode
-
-The simplest install is to symlink the plugin folder into opencode's global
-plugins directory. opencode discovers everything under that directory
-automatically, so no config edit is needed:
+Needs macOS 11 or newer, a Force Touch trackpad, and opencode. No Xcode or
+Swift: the installer downloads a prebuilt universal binary (Apple Silicon and
+Intel) and links the plugin in one step.
 
 ```sh
-mkdir -p ~/.config/opencode/plugins
-ln -sfn "$PWD/opencode-plugin/trackpad-alerts" ~/.config/opencode/plugins/trackpad-alerts
+curl -fsSL https://raw.githubusercontent.com/Atulbargotra/trackpad-alerts/main/install.sh | sh
 ```
 
-(opencode reads `$XDG_CONFIG_HOME/opencode` when that variable is set, instead
-of `~/.config/opencode`.)
+It installs into `~/.local/share/trackpad-alerts`, writes nothing to
+`opencode.jsonc`, and symlinks the plugin into `~/.config/opencode/plugins/`,
+where opencode discovers it automatically. Set `TRACKPAD_ALERTS_DIR` to install
+somewhere else, and `XDG_CONFIG_HOME` is honoured if you use it.
 
 Confirm it loaded:
 
@@ -67,8 +53,24 @@ If it is missing, reload the background service:
 opencode service restart
 ```
 
-Alternatively, list the plugin folder's absolute path in `plugins` in
-`~/.config/opencode/opencode.jsonc` (add the array if it is not there):
+If you previously added the plugin to `plugins` in `opencode.jsonc`, remove
+that entry so it is not loaded twice.
+
+### From source
+
+To build it yourself (needs the Xcode command line tools):
+
+```sh
+git clone https://github.com/Atulbargotra/trackpad-alerts.git
+cd trackpad-alerts
+mkdir -p build
+swiftc -O buzz/buzz.swift -o build/buzz
+mkdir -p ~/.config/opencode/plugins
+ln -sfn "$PWD/opencode-plugin/trackpad-alerts" ~/.config/opencode/plugins/trackpad-alerts
+```
+
+Or list the plugin folder's absolute path in `plugins` in
+`~/.config/opencode/opencode.jsonc`:
 
 ```jsonc
 {
@@ -77,11 +79,9 @@ Alternatively, list the plugin folder's absolute path in `plugins` in
 }
 ```
 
-Config changes apply live; no restart needed.
-
-Keep the plugin folder inside the clone in both cases: it finds the buzz binary
-at `../../build/buzz` relative to itself, so moving the folder on its own
-breaks the buzzer.
+Keep the plugin folder inside the clone either way: it finds the buzz binary at
+`../../build/buzz` relative to itself, so moving the folder on its own breaks
+the buzzer.
 
 The plugin listens for `session.status`, `session.idle`, `session.error`,
 `permission.asked` and `message.part.updated`. A bash command counts as a test
