@@ -1,0 +1,368 @@
+#!/usr/bin/env node
+// trackpad-alert: buzzer shared by every harness adapter.
+//
+//   trackpad-alert claude-hook     Claude Code hook: JSON on stdin
+//   trackpad-alert gemini-hook     Gemini CLI hook: JSON on stdin
+//   trackpad-alert codex-notify    Codex notify: JSON as the last argument
+//   trackpad-alert setup <name>    wire the adapter into that harness's config
+//
+// The opencode plugin does not need this file; it talks to build/buzz directly.
+
+import { spawn, spawnSync } from "node:child_process"
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { homedir } from "node:os"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+const CLI = fileURLToPath(import.meta.url)
+const ROOT = resolve(dirname(CLI), "..")
+const BUZZ = process.env.TRACKPAD_ALERTS_BUZZ ?? join(ROOT, "build", "buzz")
+const STATE = join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state"), "trackpad-alerts")
+const SESSIONS = join(STATE, "sessions")
+const MARKER = "trackpad-alerts"
+const SELF = "trackpad-alert" // appears in this file's path, unlike the plugin id
+const WINDOW_MS = 1500
+const LONG_TASK_MS = 3 * 60_000
+const PULSE_MS = 20_000
+const CHECK = /\b(test|build|lint|tsc|xcodebuild|pytest|jest|vitest)\b/
+
+function ensureDir(dir) {
+  mkdirSync(dir, { recursive: true })
+}
+
+function parseJSON(text, fallback) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return fallback
+  }
+}
+
+function readJSON(file, fallback) {
+  try {
+    return parseJSON(readFileSync(file, "utf8"), fallback)
+  } catch {
+    return fallback
+  }
+}
+
+// Settings files are edited in place, so a parse error must stop setup rather
+// than silently replace the user's configuration with a fresh object.
+function readSettings(file) {
+  if (!existsSync(file)) return {}
+  return JSON.parse(readFileSync(file, "utf8"))
+}
+
+function sleep(ms) {
+  return new Promise((done) => setTimeout(done, ms))
+}
+
+function run(pattern) {
+  if (!existsSync(BUZZ)) {
+    console.error(`trackpad-alerts: ${BUZZ} not found`)
+    return
+  }
+  spawnSync(BUZZ, [pattern], { stdio: "ignore", timeout: 6000 })
+}
+
+// One buzz at a time across processes: a shared timestamp stands in for a queue.
+function alert(pattern) {
+  ensureDir(STATE)
+  const file = join(STATE, "last")
+  const now = Date.now()
+  let previous = 0
+  try {
+    previous = Number(readFileSync(file, "utf8")) || 0
+  } catch {}
+  if (now - previous < WINDOW_MS) return
+  writeFileSync(file, String(now))
+  run(pattern)
+}
+
+function sessionFile(id) {
+  return join(SESSIONS, String(id).replace(/[^a-zA-Z0-9_-]/g, "_") + ".json")
+}
+
+function start(id) {
+  ensureDir(SESSIONS)
+  const file = sessionFile(id)
+  const started = Date.now()
+  writeFileSync(file, JSON.stringify({ started }))
+  const pulse = spawn(process.execPath, [CLI, "__pulse", file], { detached: true, stdio: "ignore" })
+  pulse.unref()
+  writeFileSync(file, JSON.stringify({ started, pulse: pulse.pid }))
+}
+
+function stop(id) {
+  const file = sessionFile(id)
+  const entry = readJSON(file, null)
+  if (entry?.pulse) {
+    try {
+      process.kill(entry.pulse)
+    } catch {}
+  }
+  rmSync(file, { force: true })
+  return entry
+}
+
+function finish(id, { error = false, pattern } = {}) {
+  const entry = stop(id)
+  if (error) return alert("error")
+  if (pattern) return alert(pattern)
+  const elapsed = entry ? Date.now() - entry.started : 0
+  alert(elapsed >= LONG_TASK_MS ? "long" : "done")
+}
+
+// A command that looks like a test or build: buzz pass, or error and the exit
+// code in Morse. Success and failure arrive as separate hook events.
+function check(tool, ok) {
+  if (!tool) return
+  if (!CHECK.test(String(tool.command ?? ""))) return
+  // A finished test or build is its own result; do not let the shared alert
+  // window swallow it when the turn's "done" arrives moments later.
+  if (ok) return run(["pass"])
+  run(["error"])
+  const match = String(tool.error ?? "").match(/exit code (\d+)/i)
+  const code = Number(match?.[1] ?? tool.exitCode ?? 1)
+  if (Number.isFinite(code)) run(["morse", String(Math.min(255, Math.abs(Math.trunc(code))))])
+}
+
+function claude(input) {
+  const id = input.session_id ?? "claude"
+  switch (input.hook_event_name) {
+    case "UserPromptSubmit":
+      return start(id)
+    case "Stop":
+      return finish(id)
+    case "StopFailure":
+      return finish(id, { error: true })
+    case "SessionEnd":
+      return stop(id)
+    case "Notification":
+      if (/permission|needs_input|elicitation/i.test(input.notification_type ?? "")) alert("approval")
+      return
+    case "PostToolUse":
+      if (input.tool_name === "Bash") return check({ command: input.tool_input?.command }, true)
+      return
+    case "PostToolUseFailure":
+      if (input.tool_name === "Bash")
+        return check({ command: input.tool_input?.command, error: input.error }, false)
+      return
+  }
+}
+
+function gemini(input) {
+  const id = input.session_id ?? "gemini"
+  switch (input.hook_event_name) {
+    case "BeforeAgent":
+      return start(id)
+    case "AfterAgent":
+      return finish(id)
+    case "SessionEnd":
+      return stop(id)
+    case "Notification":
+      if (/permission|tool|needs_input/i.test(input.notification_type ?? "")) alert("approval")
+      return
+    case "AfterTool": {
+      if (!/shell|bash|command/i.test(String(input.tool_name ?? ""))) return
+      const failed = input.tool_response?.error != null || input.tool_response?.success === false
+      return check({ command: input.tool_input?.command, error: input.tool_response?.error }, !failed)
+    }
+  }
+}
+
+function codex(raw) {
+  const event = parseJSON(raw, {})
+  if (event.type === "agent-turn-complete") finish(event["thread-id"] ?? "codex")
+  if (event.type === "approval-requested") alert("approval")
+  // The notify program may be chained with a previous one; pass the event on.
+  const chain = readJSON(join(STATE, "codex-notify-chain.json"), null)
+  if (Array.isArray(chain) && chain.length && !String(chain[0]).includes(SELF)) {
+    spawnSync(chain[0], [...chain.slice(1), raw], { stdio: "ignore" })
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Setup: merge the adapter into each harness's config without replacing what
+// is already there. Every file is backed up first.
+
+function backup(file) {
+  if (existsSync(file)) writeFileSync(`${file}.${MARKER}-backup`, readFileSync(file))
+}
+
+function hookCommand(subcommand) {
+  return `"${CLI}" ${subcommand} # ${MARKER}`
+}
+
+// `events` maps an event name to its matcher (or undefined for no matcher).
+function mergeHooks(settings, subcommand, events) {
+  settings.hooks ??= {}
+  for (const [event, matcher] of Object.entries(events)) {
+    const groups = Array.isArray(settings.hooks[event]) ? settings.hooks[event] : []
+    const kept = groups.filter(
+      (group) => !group?.hooks?.some((h) => String(h?.command ?? "").includes(MARKER)),
+    )
+    const group = {
+      hooks: [{ type: "command", command: hookCommand(subcommand), timeout: 10 }],
+    }
+    if (matcher) group.matcher = matcher
+    kept.push(group)
+    settings.hooks[event] = kept
+  }
+}
+
+function setupClaude() {
+  const file = join(homedir(), ".claude", "settings.json")
+  ensureDir(dirname(file))
+  const settings = readSettings(file)
+  mergeHooks(settings, "claude-hook", {
+    UserPromptSubmit: undefined,
+    Stop: undefined,
+    StopFailure: undefined,
+    Notification: undefined,
+    SessionEnd: undefined,
+    PostToolUse: "Bash",
+    PostToolUseFailure: "Bash",
+  })
+  backup(file)
+  writeFileSync(file, JSON.stringify(settings, null, 2) + "\n")
+  console.log(`claude: hooks merged into ${file}`)
+}
+
+function setupGemini() {
+  const file = join(homedir(), ".gemini", "settings.json")
+  ensureDir(dirname(file))
+  const settings = readSettings(file)
+  settings.tools = {
+    ...settings.tools,
+    enableHooks: true,
+    enableMessageBusIntegration: true,
+  }
+  mergeHooks(settings, "gemini-hook", {
+    BeforeAgent: undefined,
+    AfterAgent: undefined,
+    Notification: undefined,
+    SessionEnd: undefined,
+    AfterTool: undefined,
+  })
+  backup(file)
+  writeFileSync(file, JSON.stringify(settings, null, 2) + "\n")
+  console.log(`gemini: hooks merged into ${file} (experimental in Gemini CLI)`)
+}
+
+function setupCodex() {
+  const file = join(homedir(), ".codex", "config.toml")
+  ensureDir(dirname(file))
+  const text = existsSync(file) ? readFileSync(file, "utf8") : ""
+  const pattern = /^notify\s*=\s*(\[[\s\S]*?\])\s*$/m
+  const found = text.match(pattern)
+  let previous = null
+  let ours = false
+  if (found) {
+    let argv
+    try {
+      argv = JSON.parse(found[1].replace(/,\s*\]/s, "]"))
+    } catch {
+      throw new Error(`could not read the existing notify line in ${file}; edit it by hand`)
+    }
+    if (Array.isArray(argv) && argv.length) {
+      if (String(argv[0]).includes(SELF)) ours = true
+      else previous = argv
+    }
+  }
+  backup(file)
+  const chainFile = join(STATE, "codex-notify-chain.json")
+  if (previous) {
+    ensureDir(STATE)
+    writeFileSync(chainFile, JSON.stringify(previous))
+  } else if (!ours) {
+    rmSync(chainFile, { force: true })
+  }
+  const line = `notify = ${JSON.stringify([CLI, "codex-notify"])}`
+  writeFileSync(file, found ? text.replace(pattern, line) : line + "\n" + text)
+  if (ours) console.log(`codex: notify already set in ${file}`)
+  else if (previous) console.log(`codex: notify now chains ${previous[0]} (${file})`)
+  else console.log(`codex: notify added to ${file}`)
+}
+
+function setupOpencode() {
+  const plugin = join(ROOT, "opencode-plugin", "trackpad-alerts")
+  const config = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "opencode")
+  const link = join(config, "plugins", "trackpad-alerts")
+  ensureDir(dirname(link))
+  let exists = false
+  try {
+    exists = lstatSync(link).isSymbolicLink()
+  } catch {
+    exists = false
+  }
+  if (!exists && existsSync(link)) {
+    throw new Error(`${link} exists and is not a symlink; remove it first`)
+  }
+  rmSync(link, { force: true })
+  symlinkSync(plugin, link, "dir")
+  console.log(`opencode: ${link} -> ${plugin}`)
+}
+
+function setup(name) {
+  switch (name) {
+    case "opencode":
+      return setupOpencode()
+    case "claude":
+      return setupClaude()
+    case "gemini":
+      return setupGemini()
+    case "codex":
+      return setupCodex()
+    default:
+      throw new Error(`unknown harness: ${name}`)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Entrypoint
+
+const [mode, ...args] = process.argv.slice(2)
+
+async function main() {
+  switch (mode) {
+    case "claude-hook":
+      return claude(parseJSON(readFileSync(0, "utf8"), {}))
+    case "gemini-hook":
+      return gemini(parseJSON(readFileSync(0, "utf8"), {}))
+    case "codex-notify":
+      return codex(args[0] ?? "")
+    case "setup":
+      return setup(args[0])
+    case "__pulse": {
+      const file = args[0]
+      while (existsSync(file)) {
+        await sleep(PULSE_MS)
+        if (existsSync(file)) run("busy")
+      }
+      return
+    }
+    case "buzz":
+      return run(args[0] ?? "tap")
+    default:
+      console.error(
+        "usage: trackpad-alert <claude-hook|gemini-hook|codex-notify|setup <harness>|buzz <pattern>>",
+      )
+      process.exitCode = 64
+  }
+}
+
+main().catch((err) => {
+  console.error(`trackpad-alerts: ${err.message}`)
+  // A hook must never break the harness's turn, but a failed setup should
+  // report failure to the installer.
+  if (mode === "setup") process.exitCode = 1
+})
