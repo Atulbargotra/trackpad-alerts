@@ -56,9 +56,16 @@ esac
 # --- download ---------------------------------------------------------------
 
 say "Finding the latest release of $REPO..."
-tag=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null |
+release=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null) ||
+  die "could not reach the GitHub API"
+tag=$(printf '%s' "$release" |
   sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
 [ -n "$tag" ] || die "no release found at https://github.com/$REPO/releases"
+
+# Download the asset through the API: it serves public assets directly and
+# avoids the browser download host, which some networks block.
+asset=$(printf '%s' "$release" | tr -d '\n' |
+  sed -n 's/.*"url": *"[^"]*\/assets\/\([0-9][0-9]*\)"[^}]*"name": *"buzz".*/\1/p' | head -n 1)
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/trackpad-alerts.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT INT TERM
@@ -67,11 +74,16 @@ say "Downloading $tag..."
 curl -fsSL "https://github.com/$REPO/archive/refs/tags/$tag.tar.gz" |
   tar -xz -C "$tmp" --strip-components=1 ||
   die "could not download the source archive"
-curl -fsSL -o "$tmp/buzz" "https://github.com/$REPO/releases/download/$tag/buzz" ||
-  die "could not download the buzz binary"
-chmod +x "$tmp/buzz"
 mkdir -p "$tmp/build"
-mv "$tmp/buzz" "$tmp/build/buzz"
+if [ -n "$asset" ]; then
+  curl -fsSL -H "Accept: application/octet-stream" \
+    -o "$tmp/build/buzz" "https://api.github.com/repos/$REPO/releases/assets/$asset" ||
+    die "could not download the buzz binary"
+else
+  curl -fsSL -o "$tmp/build/buzz" "https://github.com/$REPO/releases/download/$tag/buzz" ||
+    die "could not download the buzz binary"
+fi
+chmod +x "$tmp/build/buzz"
 
 say "Installing to $INSTALL_DIR..."
 rm -rf "$INSTALL_DIR"
